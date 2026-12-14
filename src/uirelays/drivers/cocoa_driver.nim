@@ -325,9 +325,10 @@ proc cocoaPollEvent(e: var input.Event; flags: set[InputFlag]): bool =
 proc cocoaWaitEvent(e: var input.Event; timeoutMs: int;
                     flags: set[InputFlag]): bool =
   var ne: NEEvent
-  if cPollEvent(addr ne) != 0:
-    translateNEEvent(ne, e)
-    return true
+  # Do not pump the native event queue here when our own queue already has
+  # events: doing so fills the queue with every intermediate mouse-move event
+  # instead of letting AppKit coalesce them, causing input/hover lag.
+  # ``cWaitEvent`` returns immediately when the queue is non-empty.
   if takeInterrupt(): return false
   if cWaitEvent(addr ne, timeoutMs.cint) == 0:
     discard takeInterrupt()  # woken by cocoa_postWake, or timed out
