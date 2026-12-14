@@ -923,6 +923,13 @@ proc gtkPollEvent(e: var Event; flags: set[InputFlag]): bool =
 
 proc gtkWaitEvent(e: var Event; timeoutMs: int;
                   flags: set[InputFlag]): bool =
+  # Return already-queued events before pumping the GTK main context again;
+  # otherwise every frame drains more pointer-motion events into eventQueue
+  # and input lags behind. Matches x11/winapi waitEvent ordering.
+  if eventQueue.len > 0:
+    e = eventQueue[0]
+    eventQueue.delete(0)
+    return true
   if gtkPollEvent(e, flags):
     return true
   if takeInterrupt():
