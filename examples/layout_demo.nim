@@ -7,6 +7,11 @@
 
 import uirelays
 import uirelays/layout
+when defined(nimony):
+  import std/syncio
+  # GAP: Nimony's std/assertions has no `doAssert`.
+  template doAssert(cond: bool; msg = "") =
+    if not cond: quit msg
 import std/tables
 
 const LayoutSpec = """
@@ -32,7 +37,7 @@ proc main =
   var width = win.width
   var height = win.height
 
-  var fm: FontMetrics
+  var fm = FontMetrics()
   let font = openFont("", win.scaled(16), fm)
   setWindowTitle("Layout Demo")
 

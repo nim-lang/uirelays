@@ -2,6 +2,10 @@
 ## Neither needs a window, so this runs anywhere.
 
 import std/[tables, strutils]
+when defined(nimony):
+  {.feature: "assumeSync".}
+  {.feature: "canraise".}
+  import std/syncio
 import uirelays/[tinynif, layout, coords]
 
 var failures = 0
@@ -154,7 +158,7 @@ proc rectStr(r: Rect): string =
   result = $r.x & "," & $r.y & " " & $r.w & "x" & $r.h
 
 proc cellStr(cells: Table[string, Rect]; name: string): string =
-  result = if name in cells: rectStr(cells[name]) else: "(missing)"
+  result = if name in cells: rectStr(cells.getOrDefault(name)) else: "(missing)"
 
 block:
   let l = parsed("""

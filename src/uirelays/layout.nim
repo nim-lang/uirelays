@@ -34,6 +34,8 @@
 
 import std/[tables, math]
 import coords, tinynif
+when defined(nimony):
+  import std/sequtils
 
 type
   SizeKind = enum
@@ -147,7 +149,9 @@ proc fail(p: var Parser; msg: string) =
 
 proc advance(p: var Parser) =
   p.tok = next(p.lex)
-  if p.tok.kind == tkError: p.fail p.tok.text
+  if p.tok.kind == tkError:
+    let msg = p.tok.text # `p.fail p.tok.text` passes `p` twice
+    p.fail msg
 
 proc parseSize(p: var Parser): CellSize =
   ## `(px 250)`, `(lines 5)`, `(stretch 2)`.
@@ -200,8 +204,10 @@ proc parseNode(p: var Parser; isRoot: bool): Node =
     # hands out one rect per name -- so a second box of the same name is not
     # two boxes but one rect quietly standing in for both, the later one
     # winning. Said here, where the line number is still known.
-    for other in p.names:
-      if other == result.name:
+    # NIMONY-BUG(nimony-bugs-llms#890): `for other in p.names` is refused although
+    # the loop is left right after `p.fail`.
+    for i in 0 ..< p.names.len:
+      if p.names[i] == result.name:
         p.fail "two cells are called '" & result.name & "'"
         return
     p.names.add result.name
@@ -244,7 +250,8 @@ proc parseLayout*(lex: var Lexer; tok: var Token): Layout =
                              children: @[]), error: "")
   var p = Parser(lex: lex, tok: tok, error: "")
   if p.tok.kind == tkError:
-    p.fail p.tok.text
+    let msg = p.tok.text # `p.fail p.tok.text` passes `p` twice
+    p.fail msg
   elif p.tok.kind == tkEof:
     p.fail "nothing here; expected (layout ...)"
   else:
@@ -368,6 +375,7 @@ proc cell*(layout: Layout; name: string): bool =
 proc hitTest*(cells: Table[string, Rect]; x, y: int): CellHit =
   ## Given screen coordinates, return which cell was hit and the
   ## position relative to that cell's origin.
+  result = CellHit(name: "", pos: GlobalPos())
   let p = point(x, y)
   for name, r in cells:
     if r.contains(p):
@@ -629,7 +637,12 @@ proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind) =
         if j != i and n.children[j].size.kind == skStretch:
           n.children[j].size.value = n.children[j].size.value * 2
       fresh.size = CellSize(kind: skStretch, value: w)
-    n.children.insert(fresh, i + 1)
+    when defined(nimony):
+      # `i` indexes `n.children`, so `i + 1` is a valid position.
+      {.assume: i >= 0 and i < n.children.len.}
+      n.children.insert([fresh], i + 1)
+    else:
+      n.children.insert(fresh, i + 1)
     reduceWeights(n)
   else:
     # The parent divides the other way, so the two of them need a container,

@@ -1,5 +1,10 @@
 ## Exercise actual native composition, not a mock relay.
 ## Linux: xvfb-run nim r tests/nativealphatest.nim.
+when defined(nimony):
+  import std/syncio
+  # GAP: Nimony's std/assertions has no `doAssert`.
+  template doAssert(cond: bool; msg = "") =
+    if not cond: quit "doAssert failed: " & astToStr(cond) & " " & msg
 when defined(windows):
   include ../src/uirelays/drivers/winapi_driver
 
@@ -18,7 +23,7 @@ when defined(windows):
       biBitCount: 32,
       biCompression: BI_RGB,
     )
-    var data: pointer
+    var data: pointer = nil
     gBackBmp = CreateDIBSection(gBackDC, addr info, DIB_RGB_COLORS, addr data, nil, 0)
     doAssert gBackBmp != nil
     gOldBmp = SelectObject(gBackDC, cast[HGDIOBJ](gBackBmp))
@@ -36,7 +41,7 @@ elif defined(linux):
 
   proc pixel(x, y: int): uint32 =
     let image =
-      XGetImage(gDisplay, gBackPixmap, x.cint, y.cint, 1, 1, culong.high, ZPixmap)
+      XGetImage(gDisplay, gBackPixmap, x.cint, y.cint, 1, 1, culong.high, ZPixmap.cint)
     doAssert image != nil and image.bitsPerPixel == 32
     result = cast[ptr uint32](image.data)[] and 0xffffff
     discard XFree(image.data)
