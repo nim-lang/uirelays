@@ -2,8 +2,9 @@
 ## way a GPU renderer with a window from elsewhere asks for its glyphs. Run
 ## with the platform's default driver, and with `-d:gtk4` on Linux.
 import uirelays/screen
+include ../src/uirelays/private/compat # Nim 2 / Nimony shims: `doAssert`
 when defined(windows):
-  import std/os
+  import std/[os, envvars]
   import uirelays/drivers/winapi_driver
   initWinapiFontRelays()
 else:
@@ -75,12 +76,12 @@ when defined(windows):
   doAssert fontRelays.openFont == installed.openFont
   let before = getGuiResources(getCurrentProcess(), 0)
   for i in 0 ..< 100:
-    var metrics: FontMetrics
+    var metrics = FontMetrics()
     let font = isolated.openFont("", 12 + i mod 12, {}, metrics)
     doAssert font.int != 0
     doAssert isolated.measureText(font, "hello").w > 0
     isolated.closeFont(font)
   doAssert getGuiResources(getCurrentProcess(), 0) <= before + 1
 
-  var invalidMetrics: FontMetrics
+  var invalidMetrics = FontMetrics()
   doAssert isolated.openFontFace("", 1, 16, {}, invalidMetrics).int == 0

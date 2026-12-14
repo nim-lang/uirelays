@@ -3,6 +3,10 @@
 ## to text. Needs no window -- all of it is arithmetic on a rectangle.
 
 import std/[tables, strutils]
+when defined(nimony):
+  {.feature: "assumeSync".}
+  {.feature: "canraise".}
+  import std/syncio
 import uirelays/[coords, layout]
 
 var failures = 0
@@ -36,7 +40,7 @@ let m = LayoutMetrics(screenW: 1000, screenH: 800, lineHeight: 20, padding: 5,
 proc spanOf(l: Layout; name: string; vertical = false): string =
   let cells = l.resolve(m)
   if name notin cells: return "missing"
-  let r = cells[name]
+  let r = cells.getOrDefault(name)
   result = if vertical: $r.y & "+" & $r.h else: $r.x & "+" & $r.w
 
 # ---------------------------------------------------------------------------
@@ -64,11 +68,11 @@ block:
   let normal = l.resolve(100, 100, lineHeight = 10, padding = 0)
   let dense = l.resolve(100, 100, lineHeight = 10, padding = 0, uiScale = 200)
   equals("a px size is logical",
-         $normal["sidebar"].w & " -> " & $dense["sidebar"].w, "30 -> 60")
+         $normal.getOrDefault("sidebar").w & " -> " & $dense.getOrDefault("sidebar").w, "30 -> 60")
   equals("and the stretching neighbour gives way",
-         $normal["editor"].w & " -> " & $dense["editor"].w, "70 -> 40")
+         $normal.getOrDefault("editor").w & " -> " & $dense.getOrDefault("editor").w, "70 -> 40")
   equals("the dense sidebar still starts at the left edge",
-         $dense["sidebar"].x & "," & $dense["editor"].x, "0,60")
+         $dense.getOrDefault("sidebar").x & "," & $dense.getOrDefault("editor").x, "0,60")
 
 # ---------------------------------------------------------------------------
 echo "finding a border:"
@@ -177,9 +181,9 @@ block:
   check("a border cannot be dragged past the window",
         l.dragTo(m, s, -500, 400))
   check("the box keeps a few pixels to be caught by",
-        l.resolve(m)["sidebar"].w >= 8, $l.resolve(m)["sidebar"].w)
+        l.resolve(m).getOrDefault("sidebar").w >= 8, $l.resolve(m).getOrDefault("sidebar").w)
   check("and its neighbour has the rest",
-        l.resolve(m)["editor"].w > 800, $l.resolve(m)["editor"].w)
+        l.resolve(m).getOrDefault("editor").w > 800, $l.resolve(m).getOrDefault("editor").w)
 
 block:
   var l = parsed(Window)
