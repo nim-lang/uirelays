@@ -27,10 +27,8 @@ when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "assumeSync".}
 
-proc cstr(s: var string): cstring =
-  ## Nimony's `string` has no terminating zero; `toCString` appends one.
-  when defined(nimony): toCString(s)
-  else: s.cstring
+# Nim 2 / Nimony shims: `cstr`.
+include ../private/compat
 
 proc prepareSiwinSurface*(width, height: cint; scale: cdouble): cint
   {.importc: "cocoa_prepareSiwinSurface", cdecl.}

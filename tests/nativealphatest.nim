@@ -1,10 +1,6 @@
 ## Exercise actual native composition, not a mock relay.
 ## Linux: xvfb-run nim r tests/nativealphatest.nim.
-when defined(nimony):
-  import std/syncio
-  # GAP: Nimony's std/assertions has no `doAssert`.
-  template doAssert(cond: bool; msg = "") =
-    if not cond: quit "doAssert failed: " & astToStr(cond) & " " & msg
+# The driver included below brings the Nim 2 / Nimony shims (`doAssert`).
 when defined(windows):
   include ../src/uirelays/drivers/winapi_driver
 

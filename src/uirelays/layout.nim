@@ -37,6 +37,11 @@ import coords, tinynif
 when defined(nimony):
   import std/sequtils
 
+  template insert[T](s: var seq[T]; item: T; i: int) =
+    ## Nim 2's `system.insert` takes one item; Nimony's `sequtils.insert`
+    ## takes an `openArray`.
+    sequtils.insert(s, [item], i)
+
 type
   SizeKind = enum
     skStretch,    ## weighted share of the remaining space
@@ -204,8 +209,10 @@ proc parseNode(p: var Parser; isRoot: bool): Node =
     # hands out one rect per name -- so a second box of the same name is not
     # two boxes but one rect quietly standing in for both, the later one
     # winning. Said here, where the line number is still known.
-    # NIMONY-BUG(nimony-bugs-llms#890): `for other in p.names` is refused although
-    # the loop is left right after `p.fail`.
+    # An index loop, not `for other in p.names`: the loop borrows `p.names`
+    # for its whole body, and `p.fail` takes all of `p` as `var`. Nimony's
+    # borrow checker refuses that by design, even with the `return` right
+    # after it (planetis-m/nimony-bugs-llms#890, closed as not planned).
     for i in 0 ..< p.names.len:
       if p.names[i] == result.name:
         p.fail "two cells are called '" & result.name & "'"
@@ -637,12 +644,9 @@ proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind) =
         if j != i and n.children[j].size.kind == skStretch:
           n.children[j].size.value = n.children[j].size.value * 2
       fresh.size = CellSize(kind: skStretch, value: w)
-    when defined(nimony):
-      # `i` indexes `n.children`, so `i + 1` is a valid position.
-      {.assume: i >= 0 and i < n.children.len.}
-      n.children.insert([fresh], i + 1)
-    else:
-      n.children.insert(fresh, i + 1)
+    # `i` indexes `n.children`, so `i + 1` is a valid position.
+    {.assume: i >= 0 and i < n.children.len.}
+    n.children.insert(fresh, i + 1)
     reduceWeights(n)
   else:
     # The parent divides the other way, so the two of them need a container,

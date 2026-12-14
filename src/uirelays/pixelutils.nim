@@ -1,10 +1,8 @@
 ## RGB and premultiplied ARGB resampling for drivers without native scaling.
 import std/math
 
-when defined(nimony):
-  {.pragma: canRaise, raises.}
-else:
-  {.pragma: canRaise.}
+# Nim 2 / Nimony shims: `canRaise`, `raiseValueError`.
+include private/compat
 
 proc resizedRGBA*(
     pixels: ptr UncheckedArray[uint32], width, height, outputWidth, outputHeight: int,
@@ -15,10 +13,7 @@ proc resizedRGBA*(
   ## HiDPI callers normally match destination device dimensions and avoid
   ## this path entirely; X11 uses it when an image actually changes size.
   if pixels == nil or min(min(width, height), min(outputWidth, outputHeight)) <= 0:
-    when defined(nimony):
-      raise ValueError
-    else:
-      raise newException(ValueError, "Image dimensions and data must be valid")
+    raiseValueError "Image dimensions and data must be valid"
   result = newSeq[uint32](outputWidth * outputHeight)
   for y in 0 ..< outputHeight:
     let

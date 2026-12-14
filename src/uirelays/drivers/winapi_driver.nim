@@ -10,10 +10,10 @@ import std/[widestrs, strutils, os]
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "assumeSync".}
-  import std/syncio # `quit`, `readFile`
-  {.pragma: canRaise, raises.}
-else:
-  {.pragma: canRaise.}
+  import std/syncio # `readFile`
+
+# Nim 2 / Nimony shims: `canRaise`, `raiseValueError`, `relayFailure`.
+include ../private/compat
 
 proc toWide(s: string): WideCStringObj =
   # Nimony strings have no terminating zero; `newWideCString` needs a `var string`.
@@ -1133,9 +1133,7 @@ proc winFillRect(r: coords.Rect; color: screen.Color) =
       ((color.b.uint32 * a + 127) div 255)
     if not winDrawRGBA(cast[ptr UncheckedArray[uint32]](addr pixel),
         1, 1, r, RGBAFormat.argbPremultiplied):
-      # GAP: Nimony aborts here; the relay's proc type cannot raise.
-      when defined(nimony): quit "Cannot blend a native GDI rectangle"
-      else: raise newException(ValueError, "Cannot blend a native GDI rectangle")
+      relayFailure "Cannot blend a native GDI rectangle"
     return
   let brush = CreateSolidBrush(rgb(color))
   var wr = WINAPIRECT(
@@ -1344,14 +1342,11 @@ proc attachSiwinSurface*(dc: pointer; width, height: int) {.canRaise.} =
   if dc == nil or width <= 0 or height <= 0: return
   if siwinSurfaceOwned and gWidth == width.int32 and gHeight == height.int32: return
   let nextDC = CreateCompatibleDC(cast[HDC](dc))
-  if nextDC == nil:
-    when defined(nimony): raise ValueError
-    else: raise newException(ValueError, "Cannot create the GDI compositor")
+  if nextDC == nil: raiseValueError "Cannot create the GDI compositor"
   let nextBitmap = CreateCompatibleBitmap(cast[HDC](dc), width.int32, height.int32)
   if nextBitmap == nil:
     discard DeleteDC(nextDC)
-    when defined(nimony): raise ValueError
-    else: raise newException(ValueError, "Cannot create the GDI backing bitmap")
+    raiseValueError "Cannot create the GDI backing bitmap"
   let previous = SelectObject(nextDC, cast[HGDIOBJ](nextBitmap))
   var area = WINAPIRECT(left: 0, top: 0, right: width.int32, bottom: height.int32)
   let brush = CreateSolidBrush(0)

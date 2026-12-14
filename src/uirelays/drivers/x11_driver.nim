@@ -14,20 +14,8 @@ when defined(nimony):
 # pragma (dlopen of libX11.so / libXft.so), so no link-time `-lX11 -lXft`
 # is required and the dev packages need not be installed to build.
 
-# ---- Cross-compiler helpers ----
-# Nimony needs `toCString` for runtime string -> cstring; Nim uses the
-# `cstring` converter.
-
-proc cstr(s: var string): cstring =
-  when defined(nimony): toCString(s)
-  else: s.cstring
-
-# GAP: Nimony's system has no `cpuEndian`; it marks big-endian targets with
-# `defined(bigEndian)`.
-when defined(nimony):
-  const HostIsLittleEndian = not defined(bigEndian)
-else:
-  const HostIsLittleEndian = cpuEndian == littleEndian
+# Nim 2 / Nimony shims: `cstr`, `relayFailure`, `HostIsLittleEndian`.
+include ../private/compat
 
 # ---- POSIX timing (libc; works under Nim and Nimony) ----
 
@@ -1502,14 +1490,10 @@ proc x11FillRect(r: coords.Rect; color: screen.Color) =
     # XftDrawRect replaces destination pixels; translucent fills need Over.
     let format = XRenderFindVisualFormat(gDisplay, gVisual)
     if format == nil:
-      # GAP: Nimony aborts here; the relay's proc type cannot raise.
-      when defined(nimony): quit "Cannot find the XRender destination format"
-      else: raise newException(ValueError, "Cannot find the XRender destination format")
+      relayFailure "Cannot find the XRender destination format"
     let dest = XRenderCreatePicture(gDisplay, gBackPixmap, format, 0, nil)
     if dest == None:
-      # GAP: Nimony aborts here; the relay's proc type cannot raise.
-      when defined(nimony): quit "Cannot create the XRender destination"
-      else: raise newException(ValueError, "Cannot create the XRender destination")
+      relayFailure "Cannot create the XRender destination"
     defer: XRenderFreePicture(gDisplay, dest)
     if rgbaClipActive:
       XRenderSetPictureClipRectangles(gDisplay, dest, 0, 0, addr rgbaClip, 1)

@@ -2,11 +2,7 @@
 ## way a GPU renderer with a window from elsewhere asks for its glyphs. Run
 ## with the platform's default driver, and with `-d:gtk4` on Linux.
 import uirelays/screen
-when defined(nimony):
-  import std/syncio
-  # GAP: Nimony's std/assertions has no `doAssert`.
-  template doAssert(cond: bool; msg = "") =
-    if not cond: quit "doAssert failed: " & astToStr(cond) & " " & msg
+include ../src/uirelays/private/compat # Nim 2 / Nimony shims: `doAssert`
 when defined(windows):
   import std/[os, envvars]
   import uirelays/drivers/winapi_driver
