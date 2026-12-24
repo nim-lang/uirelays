@@ -1,6 +1,10 @@
 # Platform-independent input events and relays.
 # Part of the core stdlib abstraction.
 
+when defined(nimony):
+  {.feature: "assumeSync".}
+  {.feature: "staticContracts".}
+
 type
   KeyCode* = enum
     KeyNone,

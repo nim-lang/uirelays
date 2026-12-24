@@ -16,6 +16,7 @@
 import std/atomics
 
 when defined(nimony):
+  {.feature: "staticContracts".}
   var pending: bool
   proc swapPending(v: bool): bool {.inline.} = atomicExchange(pending, v)
 else:

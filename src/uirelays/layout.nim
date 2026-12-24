@@ -34,6 +34,14 @@
 
 import std/[tables, math]
 import coords, tinynif
+when defined(nimony):
+  {.feature: "staticContracts".}
+  import std/sequtils
+
+  template insert[T](s: var seq[T]; item: T; i: int) =
+    ## Nim 2's `system.insert` takes one item; Nimony's `sequtils.insert`
+    ## takes an `openArray`.
+    sequtils.insert(s, [item], i)
 
 type
   SizeKind = enum
@@ -147,7 +155,9 @@ proc fail(p: var Parser; msg: string) =
 
 proc advance(p: var Parser) =
   p.tok = next(p.lex)
-  if p.tok.kind == tkError: p.fail p.tok.text
+  if p.tok.kind == tkError:
+    let msg = p.tok.text # `p.fail p.tok.text` passes `p` twice
+    p.fail msg
 
 proc parseSize(p: var Parser): CellSize =
   ## `(px 250)`, `(lines 5)`, `(stretch 2)`.
@@ -200,10 +210,9 @@ proc parseNode(p: var Parser; isRoot: bool): Node =
     # hands out one rect per name -- so a second box of the same name is not
     # two boxes but one rect quietly standing in for both, the later one
     # winning. Said here, where the line number is still known.
-    for other in p.names:
-      if other == result.name:
-        p.fail "two cells are called '" & result.name & "'"
-        return
+    if result.name in p.names:
+      p.fail "two cells are called '" & result.name & "'"
+      return
     p.names.add result.name
     p.advance
   if p.error.len > 0: return
@@ -244,7 +253,8 @@ proc parseLayout*(lex: var Lexer; tok: var Token): Layout =
                              children: @[]), error: "")
   var p = Parser(lex: lex, tok: tok, error: "")
   if p.tok.kind == tkError:
-    p.fail p.tok.text
+    let msg = p.tok.text # `p.fail p.tok.text` passes `p` twice
+    p.fail msg
   elif p.tok.kind == tkEof:
     p.fail "nothing here; expected (layout ...)"
   else:
@@ -286,7 +296,7 @@ proc childRects(n: Node; r: Rect; m: LayoutMetrics): seq[Rect] =
   let axis = if vertical: r.h else: r.w
   let gaps = m.gap * (n.children.len - 1)
 
-  var sizes = newSeq[int](n.children.len)
+  var sizes = newSeqOfCap[int](n.children.len)
   var fixed = 0
   var weights = 0
   var lastStretch = -1
@@ -295,14 +305,16 @@ proc childRects(n: Node; r: Rect; m: LayoutMetrics): seq[Rect] =
     if sz.kind == skStretch:
       weights += sz.value
       lastStretch = i
+      sizes.add 0   # handed out below
     else:
-      sizes[i] = fixedSize(sz, m.lineHeight, m.padding, m.uiScale)
-      fixed += sizes[i]
+      let size = fixedSize(sz, m.lineHeight, m.padding, m.uiScale)
+      sizes.add size
+      fixed += size
 
   let remaining = max(0, axis - fixed - gaps)
   if weights > 0:
     var handed = 0
-    for i in 0 ..< n.children.len:
+    for i in 0 ..< min(n.children.len, sizes.len):
       if n.children[i].size.kind == skStretch:
         if i == lastStretch:
           # The last stretching child takes the division's remainder, so the
@@ -312,11 +324,11 @@ proc childRects(n: Node; r: Rect; m: LayoutMetrics): seq[Rect] =
           sizes[i] = remaining * n.children[i].size.value div weights
           handed += sizes[i]
 
-  result = newSeq[Rect](n.children.len)
+  result = newSeqOfCap[Rect](sizes.len)
   var pos = if vertical: r.y else: r.x
-  for i in 0 ..< n.children.len:
-    result[i] = if vertical: Rect(x: r.x, y: pos, w: r.w, h: sizes[i])
-                else: Rect(x: pos, y: r.y, w: sizes[i], h: r.h)
+  for i in 0 ..< sizes.len:
+    result.add(if vertical: Rect(x: r.x, y: pos, w: r.w, h: sizes[i])
+               else: Rect(x: pos, y: r.y, w: sizes[i], h: r.h))
     pos += sizes[i] + m.gap
 
 proc place(n: Node; r: Rect; m: LayoutMetrics; res: var Table[string, Rect]) =
@@ -324,7 +336,7 @@ proc place(n: Node; r: Rect; m: LayoutMetrics; res: var Table[string, Rect]) =
     res[n.name] = r
     return
   let rects = childRects(n, r, m)
-  for i in 0 ..< n.children.len:
+  for i in 0 ..< min(n.children.len, rects.len):
     place(n.children[i], rects[i], m, res)
 
 proc resolve*(layout: Layout; m: LayoutMetrics): Table[string, Rect] =
@@ -368,6 +380,7 @@ proc cell*(layout: Layout; name: string): bool =
 proc hitTest*(cells: Table[string, Rect]; x, y: int): CellHit =
   ## Given screen coordinates, return which cell was hit and the
   ## position relative to that cell's origin.
+  result = CellHit(name: "", pos: GlobalPos())
   let p = point(x, y)
   for name, r in cells:
     if r.contains(p):
@@ -393,7 +406,7 @@ proc findSplitter(n: Node; r: Rect; path: BoxPath; m: LayoutMetrics;
   let rects = childRects(n, r, m)
   let vertical = n.kind == nkRows
   let p = point(x, y)
-  for i in 0 ..< n.children.len - 1:
+  for i in 0 ..< rects.len - 1:
     let a = rects[i]
     let b = rects[i + 1]
     # The gap, widened by `slack` on either side: a layout resolved with no
@@ -415,7 +428,7 @@ proc findSplitter(n: Node; r: Rect; path: BoxPath; m: LayoutMetrics;
   # child under the pointer. Outer borders win the ties this leaves at a
   # T-junction, which is the answer that needs no explaining: it is the border
   # that runs *through* the junction rather than the one that stops at it.
-  for i in 0 ..< n.children.len:
+  for i in 0 ..< min(n.children.len, rects.len):
     if rects[i].contains(p):
       return findSplitter(n.children[i], rects[i], path & i, m, x, y, slack)
 
@@ -430,7 +443,7 @@ proc splitterAt*(layout: Layout; m: LayoutMetrics; x, y: int;
                m, x, y, max(0, slack * m.uiScale div 100))
 
 proc descend(n: Node; r: Rect; path: BoxPath; step: int; m: LayoutMetrics;
-             box: var Rect; rects: var seq[Rect]): bool =
+             box: var Rect; rects: var seq[Rect]): bool {.requires: step >= 0.} =
   ## Follow `path` down to the container it names, handing back that box and
   ## where its children are inside it.
   if step >= path.len:
@@ -439,8 +452,9 @@ proc descend(n: Node; r: Rect; path: BoxPath; step: int; m: LayoutMetrics;
     rects = childRects(n, r, m)
     return true
   let cr = childRects(n, r, m)
-  if path[step] < 0 or path[step] >= cr.len: return false
-  descend(n.children[path[step]], cr[path[step]], path, step + 1, m, box, rects)
+  let i = path[step]
+  if i < 0 or i >= min(n.children.len, cr.len): return false
+  descend(n.children[i], cr[i], path, step + 1, m, box, rects)
 
 proc splitterRect*(layout: Layout; m: LayoutMetrics; s: Splitter): Rect =
   ## The gap `s` lies in -- what to paint to show that it can be taken hold
@@ -451,7 +465,7 @@ proc splitterRect*(layout: Layout; m: LayoutMetrics; s: Splitter): Rect =
   var rects: seq[Rect] = @[]
   if not descend(layout.root, Rect(x: 0, y: 0, w: m.screenW, h: m.screenH),
                  s.parent, 0, m, box, rects): return
-  if s.before < 0 or s.before + 1 >= rects.len: return
+  if s.before < 0 or s.before >= rects.len - 1: return
   let a = rects[s.before]
   let b = rects[s.before + 1]
   result =
@@ -460,7 +474,7 @@ proc splitterRect*(layout: Layout; m: LayoutMetrics; s: Splitter): Rect =
     else:
       Rect(x: a.x + a.w, y: box.y, w: max(0, b.x - (a.x + a.w)), h: box.h)
 
-proc snapped(sz: CellSize; px: int; m: LayoutMetrics; down = false): int =
+func snapped(sz: CellSize; px: int; m: LayoutMetrics; down = false): int =
   ## The size nearest `px` that `sz`'s unit can say -- or the nearest one at or
   ## below it, which is what the box that takes what is *left* has to do: a
   ## neighbour that rounded up would push the pair wider than the room the two
@@ -471,25 +485,28 @@ proc snapped(sz: CellSize; px: int; m: LayoutMetrics; down = false): int =
   case sz.kind
   of skLines:
     let half = if down: 0 else: m.lineHeight div 2
-    let lines = max(0, (px - 2 * m.padding + half) div m.lineHeight)
+    # Lines of no height: every count of them is the same size.
+    let lines = if m.lineHeight == 0: 0
+                else: max(0, (px - 2 * m.padding + half) div m.lineHeight)
     result = lines * m.lineHeight + 2 * m.padding
   of skPixels, skStretch: result = px
 
 proc dragChild(n: var Node; r: Rect; path: BoxPath; step: int;
-               before, to: int; m: LayoutMetrics): bool =
+               before, to: int; m: LayoutMetrics): bool {.requires: step >= 0.} =
   if step < path.len:
     let cr = childRects(n, r, m)
-    if path[step] < 0 or path[step] >= cr.len: return false
-    return dragChild(n.children[path[step]], cr[path[step]], path, step + 1,
-                     before, to, m)
-  if n.kind == nkCell or before < 0 or before + 1 >= n.children.len:
-    return false
+    let i = path[step]
+    if i < 0 or i >= min(n.children.len, cr.len): return false
+    return dragChild(n.children[i], cr[i], path, step + 1, before, to, m)
+  if n.kind == nkCell: return false
   let rects = childRects(n, r, m)
   let vertical = n.kind == nkRows
-  var px = newSeq[int](n.children.len)
-  for i in 0 ..< px.len:
-    px[i] = if vertical: rects[i].h else: rects[i].w
+  var px = newSeqOfCap[int](rects.len)
+  for i in 0 ..< rects.len:
+    px.add(if vertical: rects[i].h else: rects[i].w)
   let was = px
+  if before < 0 or before >= n.children.len - 1 or
+      before >= rects.len - 1 or before >= px.len - 1: return false
   let start = if vertical: rects[before].y else: rects[before].x
   # The two boxes share what the two of them have. Everything else in this
   # container stays the size it is: a drag moves one border, not the window.
@@ -512,13 +529,15 @@ proc dragChild(n: var Node; r: Rect; path: BoxPath; step: int;
   px[before + 1] = rest
   if px == was: return false
 
-  for j in [before, before + 1]:
+  for j in before .. before + 1:
     case n.children[j].size.kind
     of skPixels:
-      n.children[j].size.value = max(0, px[j] * 100 div m.uiScale)
+      if m.uiScale != 0:
+        n.children[j].size.value = max(0, px[j] * 100 div m.uiScale)
     of skLines:
-      n.children[j].size.value = max(0, (px[j] - 2 * m.padding +
-                                         m.lineHeight div 2) div m.lineHeight)
+      if m.lineHeight != 0:
+        n.children[j].size.value = max(0, (px[j] - 2 * m.padding +
+                                           m.lineHeight div 2) div m.lineHeight)
     of skStretch: discard   # below, with the rest of its group
   # A stretching box has no size of its own, only a share of what is left, so
   # one of them cannot be set without saying what the others get. They are
@@ -527,7 +546,7 @@ proc dragChild(n: var Node; r: Rect; path: BoxPath; step: int;
   # -- their weights go on describing the window they are already in.
   var totalPx = 0
   var stretching = 0
-  for i in 0 ..< n.children.len:
+  for i in 0 ..< min(n.children.len, px.len):
     if n.children[i].size.kind == skStretch:
       totalPx += px[i]
       inc stretching
@@ -547,10 +566,10 @@ proc dragChild(n: var Node; r: Rect; path: BoxPath; step: int;
     # scale of its own (per mille, say) would not: the rounding would take a
     # pixel off a box at the far end of the container that nobody dragged.
     var common = 0
-    for i in 0 ..< n.children.len:
+    for i in 0 ..< min(n.children.len, px.len):
       if n.children[i].size.kind == skStretch: common = gcd(common, px[i])
     if common < 1: common = 1
-    for i in 0 ..< n.children.len:
+    for i in 0 ..< min(n.children.len, px.len):
       if n.children[i].size.kind == skStretch:
         n.children[i].size.value = max(1, px[i] div common)
   result = true
@@ -607,7 +626,9 @@ proc reduceWeights(n: var Node) =
       if n.children[i].size.kind == skStretch:
         n.children[i].size.value = max(1, n.children[i].size.value div common)
 
-proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind) =
+proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind)
+    {.requires: i >= 0 and i < n.children.len.} =
+  let behind = i + 1   # named while `i` is known to be in range
   var fresh = Node(kind: nkCell, name: newName,
                    size: CellSize(kind: skStretch, value: 1), children: @[])
   if n.kind == wanted:
@@ -629,7 +650,7 @@ proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind) =
         if j != i and n.children[j].size.kind == skStretch:
           n.children[j].size.value = n.children[j].size.value * 2
       fresh.size = CellSize(kind: skStretch, value: w)
-    n.children.insert(fresh, i + 1)
+    n.children.insert(fresh, behind)
     reduceWeights(n)
   else:
     # The parent divides the other way, so the two of them need a container,
@@ -642,11 +663,15 @@ proc splitChild(n: var Node; i: int; newName: string; wanted: NodeKind) =
                          children: @[inner, fresh])
 
 proc splitAt(n: var Node; path: BoxPath; step: int; newName: string;
-             wanted: NodeKind) =
+             wanted: NodeKind): bool {.requires: step >= 0.} =
+  ## False if `path` leads nowhere in `n`.
+  if step >= path.len: return false
+  let i = path[step]
+  if i < 0 or i >= n.children.len: return false
   if step < path.len - 1:
-    splitAt(n.children[path[step]], path, step + 1, newName, wanted)
-  else:
-    splitChild(n, path[step], newName, wanted)
+    return splitAt(n.children[i], path, step + 1, newName, wanted)
+  splitChild(n, i, newName, wanted)
+  result = true
 
 proc splitCell*(layout: var Layout; name, newName: string;
                 asColumn: bool): bool =
@@ -662,22 +687,29 @@ proc splitCell*(layout: var Layout; name, newName: string;
     return false
   var path: BoxPath = @[]
   discard findCell(layout.root, name, path)
-  splitAt(layout.root, path, 0, newName, if asColumn: nkCols else: nkRows)
-  result = true
+  result = splitAt(layout.root, path, 0, newName,
+                   if asColumn: nkCols else: nkRows)
 
-proc removeAt(n: var Node; path: BoxPath; step: int) =
+proc removeAt(n: var Node; path: BoxPath; step: int): bool
+    {.requires: step >= 0.} =
+  ## False if `path` leads nowhere in `n`.
+  if step >= path.len: return false
+  let i = path[step]
+  if i < 0 or i >= n.children.len: return false
   if step < path.len - 1:
-    removeAt(n.children[path[step]], path, step + 1)
+    result = removeAt(n.children[i], path, step + 1)
     # On the way back out: a container left holding one child has nothing to
     # divide any more, so it stands aside and the survivor takes its place --
     # and its size, which is the room the pair had between them.
-    let i = path[step]
-    if n.children[i].kind != nkCell and n.children[i].children.len == 1:
-      var survivor = n.children[i].children[0]
-      survivor.size = n.children[i].size
-      n.children[i] = survivor
+    if i < n.children.len:
+      let inner = n.children[i]
+      if inner.kind != nkCell and inner.children.len == 1:
+        var survivor = inner.children[0]
+        survivor.size = inner.size
+        n.children[i] = survivor
   else:
-    n.children.delete path[step]
+    n.children.delete i
+    result = true
 
 proc removeCell*(layout: var Layout; name: string): bool =
   ## Take the box called `name` out of the layout. False, and nothing changed,
@@ -687,8 +719,7 @@ proc removeCell*(layout: var Layout; name: string): bool =
   var path: BoxPath = @[]
   if not findCell(layout.root, name, path): return false
   if path.len == 1 and layout.root.children.len == 1: return false
-  removeAt(layout.root, path, 0)
-  result = true
+  result = removeAt(layout.root, path, 0)
 
 # ---------------------------------------------------------------------------
 # Writing one back. A layout that can be dragged has to be storable, and the

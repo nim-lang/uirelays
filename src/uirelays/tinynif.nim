@@ -34,6 +34,8 @@
 ## them.
 
 from std/parseutils import parseFloat
+when defined(nimony):
+  {.feature: "staticContracts".}
 
 type
   TokenKind* = enum
@@ -76,7 +78,7 @@ proc initLexer*(input: string; line = 1; col = 1): Lexer =
 proc at(lex: Lexer; offset = 0): char =
   ## The character `offset` ahead, or '\0' at the end of the input.
   let i = lex.pos + offset
-  result = if i < lex.input.len: lex.input[i] else: '\0'
+  result = if i >= 0 and i < lex.input.len: lex.input[i] else: '\0'
 
 proc bump(lex: var Lexer) =
   if lex.at == '\n':
@@ -107,7 +109,7 @@ proc skipBlanks(lex: var Lexer) =
     else:
       break
 
-proc readEscape(lex: var Lexer; dest: var string): bool =
+proc readEscape(lex: var Lexer; dest: var char): bool =
   ## A backslash and exactly two hex digits -- NIF has no other escape, so a
   ## newline in a string is `\0A` and a backslash is `\5C`.
   lex.bump
@@ -116,7 +118,7 @@ proc readEscape(lex: var Lexer; dest: var string): bool =
   if hi < 0 or lo < 0:
     result = false
   else:
-    dest.add chr(hi * 16 + lo)
+    dest = char(hi * 16 + lo)
     lex.bump
     lex.bump
     result = true
@@ -133,32 +135,34 @@ proc readString(lex: var Lexer; tok: var Token) =
       tok.setError "unterminated string literal"
       break
     elif c == '\\':
-      if not lex.readEscape(tok.text):
+      var value = '\0'
+      if not lex.readEscape(value):
         tok.setError "expected two hex digits after '\\' in a string literal"
         break
+      tok.text.add value
     else:
       tok.text.add c
       lex.bump
 
 proc readChar(lex: var Lexer; tok: var Token) =
   lex.bump # the opening apostrophe
-  var buf = ""
+  var value = '\0'
   if lex.at == '\\':
-    if not lex.readEscape(buf):
+    if not lex.readEscape(value):
       tok.setError "expected two hex digits after '\\' in a character literal"
       return
   elif lex.at == '\0' or lex.at == '\n' or lex.at == '\'':
     tok.setError "empty character literal"
     return
   else:
-    buf.add lex.at
+    value = lex.at
     lex.bump
   if lex.at != '\'':
     tok.setError "expected a closing apostrophe"
     return
   lex.bump
   tok.kind = tkCharLit
-  tok.intVal = int64(ord(buf[0]))
+  tok.intVal = int64(ord(value))
 
 proc readFraction(lex: var Lexer; tok: var Token; start: int) =
   ## The part of a decimal float behind its integer digits: an optional

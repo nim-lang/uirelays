@@ -1,5 +1,8 @@
 # Base types for the UI layer. No SDL or platform dependencies.
 
+when defined(nimony):
+  {.feature: "staticContracts".}
+
 type
   Rect* = object
     x*, y*: int
