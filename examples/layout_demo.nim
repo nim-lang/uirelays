@@ -7,7 +7,7 @@
 
 import uirelays
 import uirelays/layout
-import std/tables
+import std/[assertions, tables]
 
 const LayoutSpec = """
 (layout
@@ -32,7 +32,7 @@ proc main =
   var width = win.width
   var height = win.height
 
-  var fm: FontMetrics
+  var fm = FontMetrics()
   let font = openFont("", win.scaled(16), fm)
   setWindowTitle("Layout Demo")
 

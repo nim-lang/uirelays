@@ -6,7 +6,7 @@
 
 import uirelays
 import uirelays/layout
-import std/[strutils, tables, unicode]
+import std/[assertions, strutils, tables, unicode]
 
 const
   BaseFontSize = 15
@@ -101,6 +101,8 @@ proc truncateText(font: Font; text: string; maxWidth: int): string =
   var runeEnds: seq[int] = @[]
   var i = 0
   while i < text.len:
+    # `i` only grows from 0 by a rune's length at a time.
+    {.assume: i >= 0.}
     i += runeLenAt(text, i)
     runeEnds.add i
 
@@ -223,8 +225,8 @@ proc main =
 
   while running:
     var cells = parsedLayout.resolve(width, height, fm.lineHeight)
-    let composerRect = composerInnerRect(cells["composer"])
-    let listInner = listInnerRect(cells["list"])
+    let composerRect = composerInnerRect(cells.getOrDefault("composer"))
+    let listInner = listInnerRect(cells.getOrDefault("list"))
     let rowHeight = rowHeightFor(fm)
     let visibleRows = visibleRowsFor(listInner, rowHeight)
     clampSelection(items, selectedIndex, scrollIndex, visibleRows)
@@ -329,10 +331,10 @@ proc main =
         discard
 
     cells = parsedLayout.resolve(width, height, fm.lineHeight)
-    let headerRect = cells["header"]
-    let composerCell = cells["composer"]
-    let listRect = cells["list"]
-    let statusRect = cells["status"]
+    let headerRect = cells.getOrDefault("header")
+    let composerCell = cells.getOrDefault("composer")
+    let listRect = cells.getOrDefault("list")
+    let statusRect = cells.getOrDefault("status")
     let composerBox = composerInnerRect(composerCell)
     let listClip = listInnerRect(listRect)
     let listVisibleRows = visibleRowsFor(listClip, rowHeight)

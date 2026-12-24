@@ -116,7 +116,7 @@ proc readEscape(lex: var Lexer; dest: var string): bool =
   if hi < 0 or lo < 0:
     result = false
   else:
-    dest.add chr(hi * 16 + lo)
+    dest.add char(hi * 16 + lo)
     lex.bump
     lex.bump
     result = true

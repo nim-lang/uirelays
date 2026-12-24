@@ -1,16 +1,19 @@
 ## RGB and premultiplied ARGB resampling for drivers without native scaling.
 import std/math
 
+# Nim 2 / Nimony shims: `canRaise`, `raiseValueError`.
+include private/compat
+
 proc resizedRGBA*(
     pixels: ptr UncheckedArray[uint32], width, height, outputWidth, outputHeight: int,
     preserveAlpha = false
-): seq[uint32] =
+): seq[uint32] {.canRaise.} =
   ## Returns tightly packed 0x00RRGGBB pixels with bilinear resampling.
   ## preserveAlpha interpolates all four premultiplied channels together.
   ## HiDPI callers normally match destination device dimensions and avoid
   ## this path entirely; X11 uses it when an image actually changes size.
   if pixels == nil or min(min(width, height), min(outputWidth, outputHeight)) <= 0:
-    raise newException(ValueError, "Image dimensions and data must be valid")
+    raiseValueError "Image dimensions and data must be valid"
   result = newSeq[uint32](outputWidth * outputHeight)
   for y in 0 ..< outputHeight:
     let
@@ -32,7 +35,7 @@ proc resizedRGBA*(
         x0 = floor(sx).int
         x1 = min(x0 + 1, width - 1)
         fx = sx - x0.float64
-      var pixel: uint32
+      var pixel = 0'u32
       for channel in 0 .. (if preserveAlpha: 3 else: 2):
         let shift = channel * 8
         let

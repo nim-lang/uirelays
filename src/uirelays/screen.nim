@@ -3,6 +3,10 @@
 
 import coords
 
+when defined(nimony):
+  {.feature: "assumeSync".}
+  {.feature: "lenientnils".}
+
 type
   Color* = object
     r*, g*, b*, a*: uint8
@@ -326,6 +330,7 @@ proc renderText*(f: Font; text: string; fg: Color;
   if fontRelays.renderText != nil:
     result = fontRelays.renderText(f, text, fg, pixels)
   else:
+    result = TextExtent()
     pixels.setLen 0
 
 proc fillRect*(r: Rect; color: Color) = drawRelays.fillRect(r, color)

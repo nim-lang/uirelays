@@ -7,6 +7,19 @@ import std/[widestrs, strutils, os]
 
 {.passL: "-lgdi32 -luser32 -lkernel32".}
 
+when defined(nimony):
+  {.feature: "lenientnils".}
+  {.feature: "assumeSync".}
+  import std/syncio # `readFile`
+
+# Nim 2 / Nimony shims: `canRaise`, `raiseValueError`, `relayFailure`.
+include ../private/compat
+
+proc toWide(s: string): WideCStringObj =
+  # Nimony strings have no terminating zero; `newWideCString` needs a `var string`.
+  var t = s
+  result = newWideCString(t)
+
 # ---- Win32 type definitions ----
 
 type
@@ -503,6 +516,7 @@ proc translateVK(vk: WPARAM): input.KeyCode =
   else: KeyNone
 
 proc getModifiers(): set[Modifier] =
+  result = {}
   if GetKeyState(VK_SHIFT.int32) < 0: result.incl ShiftPressed
   if GetKeyState(VK_CONTROL.int32) < 0: result.incl CtrlPressed
   if GetKeyState(VK_MENU.int32) < 0: result.incl AltPressed
@@ -515,7 +529,7 @@ proc pumpMessages() =
   ## Drain Win32 message queue. Must be called frequently to prevent
   ## the "Not Responding" ghost window (Windows triggers it after ~5s
   ## of not processing sent messages).
-  var msg: MSG
+  var msg {.noinit.}: MSG
   while PeekMessageW(addr msg, nil, 0, 0, PM_REMOVE) != 0:
     discard TranslateMessage(addr msg)
     discard DispatchMessageW(addr msg)
@@ -571,7 +585,7 @@ proc wndProc(hwnd: HWND; msg: UINT; wp: WPARAM; lp: LPARAM): LRESULT {.stdcall.}
     return 0
 
   of WM_PAINT:
-    var ps: PAINTSTRUCT
+    var ps {.noinit.}: PAINTSTRUCT
     let hdc = BeginPaint(hwnd, addr ps)
     if gBackDC != nil:
       discard BitBlt(hdc, 0, 0, gWidth, gHeight, gBackDC, 0, 0, SRCCOPY)
@@ -600,14 +614,14 @@ proc wndProc(hwnd: HWND; msg: UINT; wp: WPARAM; lp: LPARAM): LRESULT {.stdcall.}
       # Convert UTF-16 to UTF-8 into e.text[0..3]
       let codepoint = ch.uint32
       if codepoint < 0x80:
-        e.text[0] = chr(codepoint)
+        e.text[0] = char(codepoint)
       elif codepoint < 0x800:
-        e.text[0] = chr(0xC0 or (codepoint shr 6))
-        e.text[1] = chr(0x80 or (codepoint and 0x3F))
+        e.text[0] = char(0xC0 or (codepoint shr 6))
+        e.text[1] = char(0x80 or (codepoint and 0x3F))
       else:
-        e.text[0] = chr(0xE0 or (codepoint shr 12))
-        e.text[1] = chr(0x80 or ((codepoint shr 6) and 0x3F))
-        e.text[2] = chr(0x80 or (codepoint and 0x3F))
+        e.text[0] = char(0xE0 or (codepoint shr 12))
+        e.text[1] = char(0x80 or ((codepoint shr 6) and 0x3F))
+        e.text[2] = char(0x80 or (codepoint and 0x3F))
       pushEvent(e)
     return 0
 
@@ -664,7 +678,7 @@ proc wndProc(hwnd: HWND; msg: UINT; wp: WPARAM; lp: LPARAM): LRESULT {.stdcall.}
     var e = input.Event(kind: MouseWheelEvent)
     let delta = signedHiWord(wp)
     e.y = delta div 120  # standard wheel delta
-    var pt = WINAPIPOINT(x: loWord(lp).LONG, y: hiWord(lp).LONG)
+    var pt {.used.} = WINAPIPOINT(x: loWord(lp).LONG, y: hiWord(lp).LONG)
     # wheel coords are screen-relative; could ScreenToClient but
     # Nimedit only uses e.y for scroll direction
     pushEvent(e)
@@ -685,9 +699,9 @@ proc winCreateWindow(layout: var ScreenLayout; icon: pointer; iconLen: int) =
   # undoing the real scale this proc goes on to report.
   gUiScale = currentUiScale()
   gHinstance = GetModuleHandleW(nil)
-  let className = newWideCString("NimEditWinAPI")
+  let className = toWide("NimEditWinAPI")
 
-  var wc: WNDCLASSEXW
+  var wc = WNDCLASSEXW()
   wc.cbSize = UINT(sizeof(WNDCLASSEXW))
   wc.style = CS_HREDRAW or CS_VREDRAW
   wc.lpfnWndProc = wndProc
@@ -698,15 +712,15 @@ proc winCreateWindow(layout: var ScreenLayout; icon: pointer; iconLen: int) =
   wc.hIcon = LoadIconW(gHinstance, cast[ptr uint16](1))
   wc.hIconSm = LoadIconW(gHinstance, cast[ptr uint16](1))
   wc.hCursor = LoadCursorW(nil, IDC_ARROW)
-  wc.lpszClassName = cast[ptr uint16](className[0].addr)
+  wc.lpszClassName = cast[ptr uint16](toWideCString(className))
 
   discard RegisterClassExW(addr wc)
 
-  let title = newWideCString("NimEdit")
+  let title = toWide("NimEdit")
   gHwnd = CreateWindowExW(
     0,
-    cast[ptr uint16](className[0].addr),
-    cast[ptr uint16](title[0].addr),
+    cast[ptr uint16](toWideCString(className)),
+    cast[ptr uint16](toWideCString(title)),
     WS_OVERLAPPEDWINDOW or WS_VISIBLE,
     0x80000000'i32, 0x80000000'i32, # CW_USEDEFAULT
     (if layout.width < 0: 0x80000000'i32 else: layout.width.int32),
@@ -724,7 +738,7 @@ proc winCreateWindow(layout: var ScreenLayout; icon: pointer; iconLen: int) =
   discard ShowWindow(gHwnd, if maximized: SW_MAXIMIZE else: SW_SHOW)
   discard UpdateWindow(gHwnd)
 
-  var rc: WINAPIRECT
+  var rc {.noinit.}: WINAPIRECT
   discard GetClientRect(gHwnd, addr rc)
   gWidth = rc.right - rc.left
   gHeight = rc.bottom - rc.top
@@ -793,7 +807,7 @@ proc winPutRGBA(pixels: ptr UncheckedArray[uint32]; w, h: int;
     let dc = CreateCompatibleDC(gBackDC)
     if dc == nil: return false
     defer: discard DeleteDC(dc)
-    var data: pointer
+    var data: pointer = nil
     let bitmap = CreateDIBSection(dc, addr bmi, DIB_RGB_COLORS, addr data, nil, 0)
     if bitmap == nil: return false
     defer: discard DeleteObject(cast[HGDIOBJ](bitmap))
@@ -838,13 +852,14 @@ type FaceInfo = object
 proc readFaceInfo(path: string; faceIndex: int): FaceInfo =
   ## The GDI family name (`name` ID 1), weight and slant (`OS/2`) of the
   ## selected face in a TrueType/OpenType file or collection.
+  result = FaceInfo()
   var data: string
   try: data = readFile(path)
-  except IOError, OSError: return
-  proc u16(at: int): int =
+  except: return
+  proc u16(at: int): int {.closure.} =
     if at + 2 > data.len: 0
     else: (data[at].ord shl 8) or data[at+1].ord
-  proc u32(at: int): int = (u16(at) shl 16) or u16(at + 2)
+  proc u32(at: int): int {.closure.} = (u16(at) shl 16) or u16(at + 2)
   var face = 0
   if data.len >= 16 and data[0 ..< 4] == "ttcf":
     if faceIndex < 0 or faceIndex >= u32(8): return
@@ -881,17 +896,17 @@ proc winOpenFontFace(path: string; faceIndex, size: int; style: FontStyles;
                      metrics: var FontMetrics): screen.Font =
   # Ensure the font file is available as a private resource (needed for
   # fonts outside C:\Windows\Fonts, harmless for system-installed ones).
-  let wpath = newWideCString(path)
+  let wpath = toWide(path)
   let FR_PRIVATE = 0x10'u32
   let info = readFaceInfo(path, faceIndex)
   if faceIndex < 0 or (faceIndex != 0 and info.family.len == 0):
     return screen.Font(0)
   let registered = path.len > 0 and
-    AddFontResourceExW(cast[ptr uint16](wpath[0].addr), FR_PRIVATE, nil) > 0
+    AddFontResourceExW(cast[ptr uint16](toWideCString(wpath)), FR_PRIVATE, nil) > 0
   var keepRegistration = false
   defer:
     if registered and not keepRegistration:
-      discard RemoveFontResourceExW(cast[ptr uint16](wpath[0].addr), FR_PRIVATE, nil)
+      discard RemoveFontResourceExW(cast[ptr uint16](toWideCString(wpath)), FR_PRIVATE, nil)
 
   # Asked for outright, or -- for a path that names one face of a family --
   # read from the file, or detected from the filename.
@@ -962,7 +977,7 @@ proc winOpenFontFace(path: string; faceIndex, size: int; style: FontStyles;
     CLIP_DEFAULT_PRECIS,
     CLEARTYPE_QUALITY,
     FIXED_PITCH or FF_DONTCARE,
-    cast[ptr uint16](wface[0].addr)
+    cast[ptr uint16](toWideCString(wface))
   )
 
   if hf == nil:
@@ -975,7 +990,7 @@ proc winOpenFontFace(path: string; faceIndex, size: int; style: FontStyles;
     return screen.Font(0)
   defer: discard DeleteDC(dc)
   let oldFont = SelectObject(dc, cast[HGDIOBJ](hf))
-  var tm: TEXTMETRICW
+  var tm {.noinit.}: TEXTMETRICW
   discard GetTextMetricsW(dc, addr tm)
   discard SelectObject(dc, oldFont)
 
@@ -1004,43 +1019,46 @@ proc winCloseFont(f: screen.Font) =
     fonts[idx].hFont = nil
     if fonts[idx].registeredPath.len > 0:
       let path = newWideCString(fonts[idx].registeredPath)
-      discard RemoveFontResourceExW(cast[ptr uint16](path[0].addr), 0x10, nil)
+      discard RemoveFontResourceExW(cast[ptr uint16](toWideCString(path)), 0x10, nil)
       fonts[idx].registeredPath.setLen(0)
 
 proc winMeasureText(f: screen.Font; text: string): TextExtent =
+  result = TextExtent()
   let hf = getFontHandle(f)
   if hf == nil or text.len == 0: return
   let dc = CreateCompatibleDC(nil)
   if dc == nil: return
   defer: discard DeleteDC(dc)
   let oldFont = SelectObject(dc, cast[HGDIOBJ](hf))
-  let wtext = newWideCString(text)
-  var sz: SIZE
-  discard GetTextExtentPoint32W(dc, cast[ptr uint16](wtext[0].addr),
+  let wtext = toWide(text)
+  var sz {.noinit.}: SIZE
+  discard GetTextExtentPoint32W(dc, cast[ptr uint16](toWideCString(wtext)),
     wtext.len.int32, addr sz)
   discard SelectObject(dc, oldFont)
   result = TextExtent(w: sz.cx.int, h: sz.cy.int)
 
 proc winDrawText(f: screen.Font; x, y: int; text: string;
                  fg, bg: screen.Color): TextExtent =
+  result = TextExtent()
   let hf = getFontHandle(f)
   if hf == nil or text.len == 0: return
   let oldFont = SelectObject(gBackDC, cast[HGDIOBJ](hf))
-  discard SetBkMode(gBackDC, OPAQUE)
+  discard SetBkMode(gBackDC, OPAQUE.cint)
   discard SetBkColor(gBackDC, rgb(bg))
   discard SetTextColor(gBackDC, rgb(fg))
-  let wtext = newWideCString(text)
+  let wtext = toWide(text)
   let wlen = wtext.len.int32
   discard TextOutW(gBackDC, x.int32, y.int32,
-    cast[ptr uint16](wtext[0].addr), wlen)
-  var sz: SIZE
-  discard GetTextExtentPoint32W(gBackDC, cast[ptr uint16](wtext[0].addr),
+    cast[ptr uint16](toWideCString(wtext)), wlen)
+  var sz {.noinit.}: SIZE
+  discard GetTextExtentPoint32W(gBackDC, cast[ptr uint16](toWideCString(wtext)),
     wlen, addr sz)
   discard SelectObject(gBackDC, oldFont)
   result = TextExtent(w: sz.cx.int, h: sz.cy.int)
 
 proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
                    pixels: var seq[uint32]): TextExtent =
+  result = TextExtent()
   pixels.setLen 0
   let hf = getFontHandle(f)
   if hf == nil or text.len == 0: return
@@ -1049,10 +1067,10 @@ proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
   defer: discard DeleteDC(dc)
   let oldFont = SelectObject(dc, cast[HGDIOBJ](hf))
   defer: discard SelectObject(dc, oldFont)
-  let wtext = newWideCString(text)
+  let wtext = toWide(text)
   let wlen = wtext.len.int32
-  var sz: SIZE
-  discard GetTextExtentPoint32W(dc, cast[ptr uint16](wtext[0].addr), wlen, addr sz)
+  var sz {.noinit.}: SIZE
+  discard GetTextExtentPoint32W(dc, cast[ptr uint16](toWideCString(wtext)), wlen, addr sz)
   if sz.cx <= 0 or sz.cy <= 0: return
   var bmi = BITMAPINFO()
   bmi.bmiHeader.biSize = DWORD(sizeof(BITMAPINFOHEADER))
@@ -1061,7 +1079,7 @@ proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
   bmi.bmiHeader.biPlanes = 1
   bmi.bmiHeader.biBitCount = 32
   bmi.bmiHeader.biCompression = BI_RGB
-  var data: pointer
+  var data: pointer = nil
   let bitmap = CreateDIBSection(dc, addr bmi, DIB_RGB_COLORS, addr data, nil, 0)
   if bitmap == nil: return
   defer: discard DeleteObject(cast[HGDIOBJ](bitmap))
@@ -1070,9 +1088,9 @@ proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
   # White on the black a new DIB starts as: what GDI writes is coverage, and
   # coverage times `fg` is the premultiplied pixel. ClearType coverage differs
   # per channel; its mean is the plain antialiased value.
-  discard SetBkMode(dc, TRANSPARENT)
+  discard SetBkMode(dc, TRANSPARENT.cint)
   discard SetTextColor(dc, rgb(screen.Color(r: 255, g: 255, b: 255, a: 255)))
-  discard TextOutW(dc, 0, 0, cast[ptr uint16](wtext[0].addr), wlen)
+  discard TextOutW(dc, 0, 0, cast[ptr uint16](toWideCString(wtext)), wlen)
   discard GdiFlush()
   let n = sz.cx.int * sz.cy.int
   let src = cast[ptr UncheckedArray[uint32]](data)
@@ -1100,7 +1118,7 @@ proc winFillRect(r: coords.Rect; color: screen.Color) =
       ((color.b.uint32 * a + 127) div 255)
     if not winDrawRGBA(cast[ptr UncheckedArray[uint32]](addr pixel),
         1, 1, r, RGBAFormat.argbPremultiplied):
-      raise newException(ValueError, "Cannot blend a native GDI rectangle")
+      relayFailure "Cannot blend a native GDI rectangle"
     return
   let brush = CreateSolidBrush(rgb(color))
   var wr = WINAPIRECT(
@@ -1134,8 +1152,8 @@ proc winSetCursor(c: CursorKind) =
 
 proc winSetWindowTitle(title: string) =
   if gHwnd != nil:
-    let wtitle = newWideCString(title)
-    discard SetWindowTextW(gHwnd, cast[ptr uint16](wtitle[0].addr))
+    let wtitle = toWide(title)
+    discard SetWindowTextW(gHwnd, cast[ptr uint16](toWideCString(wtitle)))
 
 # ---- Input hook implementations ----
 
@@ -1194,6 +1212,7 @@ proc winWaitEvent(e: var input.Event; timeoutMs: int;
       if GetTickCount() >= deadline: return false
 
 proc winGetClipboardText(): string =
+  result = ""
   if OpenClipboard(gHwnd) == 0: return ""
   let hData = GetClipboardData(CF_UNICODETEXT)
   if hData != nil:
@@ -1202,7 +1221,7 @@ proc winGetClipboardText(): string =
       var wlen = 0
       while p[wlen] != 0: inc wlen
       var ws = newWideCString("", wlen)
-      copyMem(addr ws[0], p, wlen * 2)
+      copyMem(toWideCString(ws), p, wlen * 2)
       result = $ws
       discard GlobalUnlock(cast[HGLOBAL](hData))
   discard CloseClipboard()
@@ -1210,13 +1229,13 @@ proc winGetClipboardText(): string =
 proc winPutClipboardText(text: string) =
   if OpenClipboard(gHwnd) == 0: return
   discard EmptyClipboard()
-  let ws = newWideCString(text)
+  let ws = toWide(text)
   let bytes = (ws.len + 1) * 2
   let hMem = GlobalAlloc(GMEM_MOVEABLE, bytes.uint)
   if hMem != nil:
     let p = GlobalLock(hMem)
     if p != nil:
-      copyMem(p, addr ws[0], bytes)
+      copyMem(p, toWideCString(ws), bytes)
       discard GlobalUnlock(hMem)
       discard SetClipboardData(CF_UNICODETEXT, cast[HANDLE](hMem))
   discard CloseClipboard()
@@ -1303,16 +1322,16 @@ proc detachSiwinSurface*() =
   gHeight = 0
   siwinSurfaceOwned = false
 
-proc attachSiwinSurface*(dc: pointer; width, height: int) =
+proc attachSiwinSurface*(dc: pointer; width, height: int) {.canRaise.} =
   ## Own a persistent GDI compositor, independent of Siwin's replaceable DIB.
   if dc == nil or width <= 0 or height <= 0: return
   if siwinSurfaceOwned and gWidth == width.int32 and gHeight == height.int32: return
   let nextDC = CreateCompatibleDC(cast[HDC](dc))
-  if nextDC == nil: raise newException(ValueError, "Cannot create the GDI compositor")
+  if nextDC == nil: raiseValueError "Cannot create the GDI compositor"
   let nextBitmap = CreateCompatibleBitmap(cast[HDC](dc), width.int32, height.int32)
   if nextBitmap == nil:
     discard DeleteDC(nextDC)
-    raise newException(ValueError, "Cannot create the GDI backing bitmap")
+    raiseValueError "Cannot create the GDI backing bitmap"
   let previous = SelectObject(nextDC, cast[HGDIOBJ](nextBitmap))
   var area = WINAPIRECT(left: 0, top: 0, right: width.int32, bottom: height.int32)
   let brush = CreateSolidBrush(0)
