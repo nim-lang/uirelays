@@ -171,33 +171,18 @@ const
   TRANSPARENT = 1
   OPAQUE = 2
 
-# NIMONY-BUG(nimony-bugs-llms#894): Nimony cannot evaluate an integer cast to a
-# pointer at compile time, so the cursor IDs are `let` there.
-when defined(nimony):
-  let
-    IDC_ARROW = cast[ptr uint16](32512)
-    IDC_IBEAM = cast[ptr uint16](32513)
-    IDC_WAIT = cast[ptr uint16](32514)
-    IDC_CROSS = cast[ptr uint16](32515)
-    IDC_HAND = cast[ptr uint16](32649)
-    IDC_SIZENS = cast[ptr uint16](32645)
-    IDC_SIZEWE = cast[ptr uint16](32644)
-else:
-  const
-    IDC_ARROW = cast[ptr uint16](32512)
-    IDC_IBEAM = cast[ptr uint16](32513)
-    IDC_WAIT = cast[ptr uint16](32514)
-    IDC_CROSS = cast[ptr uint16](32515)
-    IDC_HAND = cast[ptr uint16](32649)
-    IDC_SIZENS = cast[ptr uint16](32645)
-    IDC_SIZEWE = cast[ptr uint16](32644)
-
-const
   SRCCOPY = 0x00CC0020'u32
   BI_RGB = 0'u32          ## uncompressed, and for 32 bits a pixel that is
                           ## one `0x00RRGGBB` word each -- what `blitRGBA` has
   DIB_RGB_COLORS = 0'u32
 
+  IDC_ARROW = cast[ptr uint16](32512)
+  IDC_IBEAM = cast[ptr uint16](32513)
+  IDC_WAIT = cast[ptr uint16](32514)
+  IDC_CROSS = cast[ptr uint16](32515)
+  IDC_HAND = cast[ptr uint16](32649)
+  IDC_SIZENS = cast[ptr uint16](32645)
+  IDC_SIZEWE = cast[ptr uint16](32644)
 
   VK_BACK = 0x08'u32
   VK_TAB = 0x09'u32

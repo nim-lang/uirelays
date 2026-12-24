@@ -7,12 +7,7 @@
 
 import uirelays
 import uirelays/layout
-when defined(nimony):
-  import std/syncio
-  # GAP: Nimony's std/assertions has no `doAssert`.
-  template doAssert(cond: bool; msg = "") =
-    if not cond: quit msg
-import std/tables
+import std/[assertions, tables]
 
 const LayoutSpec = """
 (layout

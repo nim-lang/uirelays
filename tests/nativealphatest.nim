@@ -1,6 +1,6 @@
 ## Exercise actual native composition, not a mock relay.
 ## Linux: xvfb-run nim r tests/nativealphatest.nim.
-# The driver included below brings the Nim 2 / Nimony shims (`doAssert`).
+import std/assertions
 when defined(windows):
   include ../src/uirelays/drivers/winapi_driver
 

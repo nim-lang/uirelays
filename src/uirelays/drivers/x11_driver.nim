@@ -671,8 +671,7 @@ proc pushEvent(e: input.Event) =
   # else in between (a click, a key) ends the run and is kept in order.
   if e.kind == MouseMoveEvent and eventQueue.len > 0 and
      eventQueue[^1].kind == MouseMoveEvent:
-    # NIMONY-BUG(nimony-bugs-llms#892): `eventQueue[^1] = e` finds no `[]=`.
-    eventQueue[eventQueue.len - 1] = e
+    eventQueue[^1] = e
   else:
     eventQueue.add e
 

@@ -41,9 +41,3 @@ when defined(nimony):
   const HostIsLittleEndian {.used.} = not defined(bigEndian)
 else:
   const HostIsLittleEndian {.used.} = cpuEndian == littleEndian
-
-when defined(nimony):
-  # Nimony's `std/assertions` has only `assert`, which `-d:danger` compiles
-  # out (planetis-m/nimony-bugs-llms#898).
-  template doAssert(cond: bool; msg = "") {.used.} =
-    if not cond: quit "doAssert failed: " & astToStr(cond) & " " & msg

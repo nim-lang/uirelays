@@ -2,9 +2,9 @@
 ## way a GPU renderer with a window from elsewhere asks for its glyphs. Run
 ## with the platform's default driver, and with `-d:gtk4` on Linux.
 import uirelays/screen
-include ../src/uirelays/private/compat # Nim 2 / Nimony shims: `doAssert`
+import std/[assertions, syncio]
 when defined(windows):
-  import std/[os, envvars]
+  import std/os
   import uirelays/drivers/winapi_driver
   initWinapiFontRelays()
 else:

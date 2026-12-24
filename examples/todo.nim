@@ -6,12 +6,7 @@
 
 import uirelays
 import uirelays/layout
-when defined(nimony):
-  import std/syncio
-  # GAP: Nimony's std/assertions has no `doAssert`.
-  template doAssert(cond: bool; msg = "") =
-    if not cond: quit msg
-import std/[strutils, tables, unicode]
+import std/[assertions, strutils, tables, unicode]
 
 const
   BaseFontSize = 15
