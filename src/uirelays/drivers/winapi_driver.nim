@@ -10,6 +10,7 @@ import std/[widestrs, strutils, os]
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "assumeSync".}
+  {.feature: "staticContracts".}
   import std/syncio # `readFile`
 
 # Nim 2 / Nimony shims: `canRaise`, `raiseValueError`, `relayFailure`.
@@ -857,7 +858,7 @@ proc readFaceInfo(path: string; faceIndex: int): FaceInfo =
   try: data = readFile(path)
   except: return
   proc u16(at: int): int {.closure.} =
-    if at + 2 > data.len: 0
+    if at < 0 or at >= data.len - 1: 0
     else: (data[at].ord shl 8) or data[at+1].ord
   proc u32(at: int): int {.closure.} = (u16(at) shl 16) or u16(at + 2)
   var face = 0
@@ -890,7 +891,7 @@ proc readFaceInfo(path: string; faceIndex: int): FaceInfo =
   var w = newSeq[Utf16Char](u16(best + 8) div 2)
   for i in 0 ..< w.len: w[i] = Utf16Char(u16(start + 2 * i))
   w.add Utf16Char(0)
-  result.family = $cast[WideCString](addr w[0])
+  if w.len > 0: result.family = $cast[WideCString](addr w[0])
 
 proc winOpenFontFace(path: string; faceIndex, size: int; style: FontStyles;
                      metrics: var FontMetrics): screen.Font =
@@ -1015,12 +1016,15 @@ proc winOpenFont(path: string; size: int; style: FontStyles;
 proc winCloseFont(f: screen.Font) =
   let idx = f.int - 1
   if idx >= 0 and idx < fonts.len and fonts[idx].hFont != nil:
-    discard DeleteObject(cast[HGDIOBJ](fonts[idx].hFont))
-    fonts[idx].hFont = nil
-    if fonts[idx].registeredPath.len > 0:
-      let path = newWideCString(fonts[idx].registeredPath)
+    let slot = fonts[idx]
+    var closed = slot
+    closed.hFont = nil
+    closed.registeredPath = ""
+    fonts[idx] = closed
+    discard DeleteObject(cast[HGDIOBJ](slot.hFont))
+    if slot.registeredPath.len > 0:
+      let path = toWide(slot.registeredPath)
       discard RemoveFontResourceExW(cast[ptr uint16](toWideCString(path)), 0x10, nil)
-      fonts[idx].registeredPath.setLen(0)
 
 proc winMeasureText(f: screen.Font; text: string): TextExtent =
   result = TextExtent()
@@ -1095,7 +1099,7 @@ proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
   let n = sz.cx.int * sz.cy.int
   let src = cast[ptr UncheckedArray[uint32]](data)
   pixels.setLen n
-  for i in 0 ..< n:
+  for i in 0 ..< pixels.len:
     let p = src[i]
     let coverage = (((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF)) div 3
     let a = coverage * fg.a.uint32 div 255
@@ -1160,8 +1164,9 @@ proc winSetWindowTitle(title: string) =
 proc winPollEvent(e: var input.Event; flags: set[InputFlag]): bool =
   pumpMessages()
   if eventQueue.len > 0:
-    e = eventQueue[0]
+    let first = eventQueue[0]
     eventQueue.delete(0)
+    e = first
     return true
   return false
 
@@ -1177,8 +1182,9 @@ proc winWaitEvent(e: var input.Event; timeoutMs: int;
                   flags: set[InputFlag]): bool =
   # Check already-queued events first
   if eventQueue.len > 0:
-    e = eventQueue[0]
+    let first = eventQueue[0]
     eventQueue.delete(0)
+    e = first
     return true
   # Drain any pending Win32 messages before blocking
   if winPollEvent(e, flags):

@@ -6,6 +6,7 @@ import coords
 when defined(nimony):
   {.feature: "assumeSync".}
   {.feature: "lenientnils".}
+  {.feature: "staticContracts".}
 
 type
   Color* = object
@@ -154,8 +155,8 @@ type
       ## ScreenLayout.scaleX/scaleY without upscaling. Pixels are borrowed
       ## only until this callback returns. Optional.
 
-proc `==`*(a, b: Font): bool {.borrow.}
-proc `==`*(a, b: Image): bool {.borrow.}
+func `==`*(a, b: Font): bool {.borrow.}
+func `==`*(a, b: Image): bool {.borrow.}
 
 var windowRelays* = WindowRelays(
   createWindow: proc (layout: var ScreenLayout;
@@ -259,10 +260,18 @@ var openedFonts: seq[StyledSlot]
   ## Only the upright fonts an app opened itself; the variants hang off them
   ## and are closed with them, so an app never has to know they exist.
 
-proc variantIndex(style: FontStyles): int {.inline.} =
+proc variantIndex(style: FontStyles): range[0..2] {.inline.} =
   ## `{bold}` -> 0, `{italics}` -> 1, `{bold, italics}` -> 2.
-  result = (if FontStyle.bold in style: 1 else: 0) +
-           (if FontStyle.italics in style: 2 else: 0) - 1
+  ## Not for `{}`, which has no variant.
+  if FontStyle.bold notin style: 1
+  elif FontStyle.italics in style: 2
+  else: 0
+
+proc openedIndex(f: Font): int =
+  ## Where `f` is in `openedFonts`, or -1.
+  for i in 0 ..< openedFonts.len:
+    if openedFonts[i].base == f: return i
+  result = -1
 
 proc openFont*(path: string; size: int; metrics: var FontMetrics;
                style: FontStyles = {}): Font =
@@ -283,25 +292,27 @@ proc styledFont*(f: Font; style: FontStyles): Font =
   ## worst case is text drawn upright, never text not drawn at all.
   if style == {} or f.int == 0: return f
   let k = variantIndex(style)
-  for i in 0 ..< openedFonts.len:
-    if openedFonts[i].base == f:
-      if openedFonts[i].variants[k].int == 0:
-        var metrics = FontMetrics()
-        let v = fontRelays.openFont(openedFonts[i].path, openedFonts[i].size,
-                                    style, metrics)
-        # A failure is remembered as `f`, or every frame would try again.
-        openedFonts[i].variants[k] = (if v.int == 0: f else: v)
-      return openedFonts[i].variants[k]
-  result = f
+  let i = openedIndex(f)
+  if i < 0 or i >= openedFonts.len: return f
+  result = openedFonts[i].variants[k]
+  if result.int == 0:
+    let path = openedFonts[i].path
+    let size = openedFonts[i].size
+    var metrics = FontMetrics()
+    result = fontRelays.openFont(path, size, style, metrics)
+    # A failure is remembered as `f`, or every frame would try again.
+    if result.int == 0: result = f
+    # Checked again: the prover cannot know that the relay left the list alone.
+    if i < openedFonts.len: openedFonts[i].variants[k] = result
 
 proc closeFont*(f: Font) =
-  for i in 0 ..< openedFonts.len:
-    if openedFonts[i].base == f:
-      for v in openedFonts[i].variants:
-        # `v == f` is the remembered failure above, closed once, below.
-        if v.int != 0 and v != f: fontRelays.closeFont(v)
-      openedFonts.del i
-      break
+  let i = openedIndex(f)
+  if i >= 0 and i < openedFonts.len:
+    let variants = openedFonts[i].variants
+    openedFonts.del i
+    for v in variants:
+      # `v == f` is the remembered failure above, closed once, below.
+      if v.int != 0 and v != f: fontRelays.closeFont(v)
   fontRelays.closeFont(f)
 
 proc getFontMetrics*(f: Font): FontMetrics = fontRelays.getFontMetrics(f)
