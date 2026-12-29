@@ -888,7 +888,7 @@ proc readFaceInfo(path: string; faceIndex: int): FaceInfo =
       if best < 0 or u16(rec + 4) == 0x409: best = rec
   if best < 0: return
   let start = strings + u16(best + 10)
-  var w = newSeq[Utf16Char](u16(best + 8) div 2)
+  var w = newSeq[Utf16Char](max(u16(best + 8) div 2, 0))
   for i in 0 ..< w.len: w[i] = Utf16Char(u16(start + 2 * i))
   w.add Utf16Char(0)
   if w.len > 0: result.family = $cast[WideCString](addr w[0])
@@ -1098,7 +1098,7 @@ proc winRenderText(f: screen.Font; text: string; fg: screen.Color;
   discard GdiFlush()
   let n = sz.cx.int * sz.cy.int
   let src = cast[ptr UncheckedArray[uint32]](data)
-  pixels.setLen n
+  pixels.setLen max(n, 0)
   for i in 0 ..< pixels.len:
     let p = src[i]
     let coverage = (((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF)) div 3

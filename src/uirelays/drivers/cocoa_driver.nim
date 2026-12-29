@@ -231,7 +231,7 @@ proc cocoaRenderText(f: Font; text: string; fg: Color;
   if text == "": return TextExtent()
   let size = cocoaMeasureText(f, text)
   if size.w <= 0 or size.h <= 0: return TextExtent()
-  pixels.setLen size.w * size.h  # zeroed: transparent until drawn on
+  pixels.setLen max(size.w * size.h, 0)  # zeroed: transparent until drawn on
   var t = text
   if pixels.len <= 0: return TextExtent() # cannot happen: both are positive
   let data = addr pixels[0]

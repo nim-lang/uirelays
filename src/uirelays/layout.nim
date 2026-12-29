@@ -610,7 +610,7 @@ proc findCell(n: Node; name: string; path: var BoxPath): bool =
   for i in 0 ..< n.children.len:
     path.add i
     if findCell(n.children[i], name, path): return true
-    path.setLen path.len - 1
+    if path.len > 0: path.setLen path.len - 1 # always: `findCell` pops what it adds
   result = false
 
 proc reduceWeights(n: var Node) =
