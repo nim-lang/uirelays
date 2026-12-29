@@ -1,5 +1,7 @@
 ## RGB and premultiplied ARGB resampling for drivers without native scaling.
 import std/math
+when defined(nimony):
+  {.feature: "staticContracts".}
 
 # Nim 2 / Nimony shims: `canRaise`, `raiseValueError`.
 include private/compat
@@ -14,7 +16,7 @@ proc resizedRGBA*(
   ## this path entirely; X11 uses it when an image actually changes size.
   if pixels == nil or min(min(width, height), min(outputWidth, outputHeight)) <= 0:
     raiseValueError "Image dimensions and data must be valid"
-  result = newSeq[uint32](outputWidth * outputHeight)
+  result = newSeqOfCap[uint32](outputWidth * outputHeight)
   for y in 0 ..< outputHeight:
     let
       sy = clamp(
@@ -46,4 +48,4 @@ proc resizedRGBA*(
           top = a * (1 - fx) + b * fx
           bottom = c * (1 - fx) + d * fx
         pixel = pixel or (round(top * (1 - fy) + bottom * fy).uint32 shl shift)
-      result[y * outputWidth + x] = pixel
+      result.add pixel

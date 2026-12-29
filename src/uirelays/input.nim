@@ -3,6 +3,7 @@
 
 when defined(nimony):
   {.feature: "assumeSync".}
+  {.feature: "staticContracts".}
 
 type
   KeyCode* = enum

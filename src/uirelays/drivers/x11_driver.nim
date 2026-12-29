@@ -8,6 +8,7 @@ import std/[strutils, os]
 when defined(nimony):
   {.feature: "lenientnils".}
   {.feature: "assumeSync".}
+  {.feature: "staticContracts".}
   import std/syncio  # for `quit`
 
 # All X11/Xft entry points below are loaded at runtime via the `dynlib`
@@ -898,13 +899,13 @@ proc processXEvent(xev: XEvent) =
           n.cint, addr ks, addr status)
         text.setLen(max(n, 0))
       elif status == XLookupChars or status == XLookupBoth:
-        for i in 0 ..< n: text.add buf[i]
+        for i in 0 ..< min(n.int, buf.len): text.add buf[i]
       # Text an IME commits arrives without a key to go with it.
       hasKey = status == XLookupKeySymVal or status == XLookupBoth
     else:
       let n = XLookupString(unsafeAddr xev.xkey, cast[cstring](addr buf[0]),
         buf.len.cint, addr ks, nil)
-      for i in 0 ..< n:
+      for i in 0 ..< min(n.int, buf.len):
         let b = buf[i].uint8
         if b < 0x80:
           text.add buf[i]
@@ -922,9 +923,10 @@ proc processXEvent(xev: XEvent) =
       while i < text.len:
         var te = input.Event(kind: TextInputEvent)
         var k = 0
-        while true:
-          if k < te.text.len: te.text[k] = text[i]
-          inc k
+        while i < text.len:
+          if k < te.text.len:
+            te.text[k] = text[i]
+            inc k
           inc i
           if i >= text.len or (text[i].uint8 and 0xC0) != 0x80: break
         pushEvent(te)
@@ -1000,12 +1002,6 @@ proc drainXEvents() =
 
 # ---- Display density ----
 
-proc matchesAt(s: string; i: int; prefix: string): bool =
-  if i + prefix.len > s.len: return false
-  for k in 0 ..< prefix.len:
-    if s[i + k] != prefix[k]: return false
-  result = true
-
 proc dpiFromResources(): int =
   ## `Xft.dpi` from the root window's resource manager string, 0 if unset.
   ## The server's own idea of the physical size is no use here -- Xwayland
@@ -1016,19 +1012,15 @@ proc dpiFromResources(): int =
   if rm == nil: return
   let db = $rm
   const key = "Xft.dpi:"
-  var i = 0
-  while i < db.len:
-    var lineEnd = i
-    while lineEnd < db.len and db[lineEnd] != '\n': inc lineEnd
-    if db.matchesAt(i, key):
-      var j = i + key.len
-      while j < lineEnd and (db[j] == ' ' or db[j] == '\t'): inc j
+  for line in db.split('\n'):
+    if line.startsWith(key):
+      var j = key.len
+      while j < line.len and (line[j] == ' ' or line[j] == '\t'): inc j
       var dpi = 0
-      while j < lineEnd and db[j] in {'0'..'9'}:
-        dpi = dpi * 10 + (ord(db[j]) - ord('0'))
+      while j < line.len and line[j] in {'0'..'9'}:
+        dpi = dpi * 10 + (ord(line[j]) - ord('0'))
         inc j
       if dpi > 0: return dpi
-    i = lineEnd + 1
 
 proc computeUiScale(): int =
   ## X11 coordinates are raw device pixels and nothing on the way to the screen
@@ -1089,7 +1081,7 @@ proc sendStartupInfo(msg: string) =
     let bytes = cast[ptr UncheckedArray[char]](addr ev.xclient.data[0])
     for k in 0 ..< 20:
       let j = i + k
-      bytes[k] = if j < msg.len: msg[j] else: '\0'
+      bytes[k] = if j >= 0 and j < msg.len: msg[j] else: '\0'
     discard XSendEvent(gDisplay, root, 0, PropertyChangeMask.clong, addr ev)
     ev.xclient.message_type = moreAtom
     i += 20
@@ -1214,10 +1206,11 @@ proc x11CreateWindow(layout: var ScreenLayout; icon: pointer; iconLen: int) =
     if iconAtom != 0:
       let src = cast[ptr UncheckedArray[uint32]](icon)
       var longs = newSeq[clong](iconLen)
-      for i in 0 ..< iconLen:
+      for i in 0 ..< longs.len:
         longs[i] = clong(src[i])
-      discard XChangeProperty(gDisplay, gWindow, iconAtom, XA_CARDINAL, 32,
-                              PropModeReplace, addr longs[0], iconLen.cint)
+      if longs.len > 0:
+        discard XChangeProperty(gDisplay, gWindow, iconAtom, XA_CARDINAL, 32,
+                                PropModeReplace, addr longs[0], longs.len.cint)
 
   # Before the map, like `WM_CLASS` and for the same reason: this is what the
   # window manager reads the window's identity out of when it takes it over.
@@ -1377,8 +1370,9 @@ proc x11OpenFont(path: string; size: int; style: FontStyles;
 proc x11CloseFont(f: screen.Font) =
   let idx = f.int - 1
   if idx >= 0 and idx < fonts.len and fonts[idx].xftFont != nil:
-    XftFontClose(gDisplay, fonts[idx].xftFont)
+    let font = fonts[idx].xftFont
     fonts[idx].xftFont = nil
+    XftFontClose(gDisplay, font)
 
 proc x11MeasureText(f: screen.Font; text: string): TextExtent =
   result = TextExtent(w: 0, h: 0)
@@ -1461,13 +1455,12 @@ proc x11RenderText(f: screen.Font; text: string; fg: screen.Color;
     discard XFree(cast[pointer](image))
   if image.depth != 8 or image.bitsPerPixel != 8: return
   let src = cast[ptr UncheckedArray[uint8]](image.data)
-  pixels.setLen w * h
   for y in 0 ..< h:
     for x in 0 ..< w:
       let a = src[y * image.bytesPerLine.int + x].uint32 * fg.a.uint32 div 255
-      pixels[y * w + x] = (a shl 24) or ((fg.r.uint32 * a div 255) shl 16) or
-                          ((fg.g.uint32 * a div 255) shl 8) or
-                          (fg.b.uint32 * a div 255)
+      pixels.add (a shl 24) or ((fg.r.uint32 * a div 255) shl 16) or
+                 ((fg.g.uint32 * a div 255) shl 8) or
+                 (fg.b.uint32 * a div 255)
   result = TextExtent(w: w, h: h)
 
 proc x11GetFontMetrics(f: screen.Font): FontMetrics =
@@ -1629,6 +1622,7 @@ proc x11DrawRGBA(pixels: ptr UncheckedArray[uint32]; w, h: int;
       preserveAlpha = format == RGBAFormat.argbPremultiplied)
   except:
     return false # cannot happen: the sizes were checked above
+  if resized.len == 0: return false # nor this, for the same reason
   x11BlitRGBA(cast[ptr UncheckedArray[uint32]](unsafeAddr resized[0]),
               dst.w, dst.h, dst, format)
 
@@ -1653,16 +1647,18 @@ proc x11SetWindowTitle(title: string) =
 proc x11PollEvent(e: var input.Event; flags: set[InputFlag]): bool =
   drainXEvents()
   if eventQueue.len > 0:
-    e = eventQueue[0]
+    let first = eventQueue[0]
     eventQueue.delete(0)
+    e = first
     return true
   return false
 
 proc x11WaitEvent(e: var input.Event; timeoutMs: int;
                   flags: set[InputFlag]): bool =
   if eventQueue.len > 0:
-    e = eventQueue[0]
+    let first = eventQueue[0]
     eventQueue.delete(0)
+    e = first
     return true
   if x11PollEvent(e, flags): return true
   if takeInterrupt():
@@ -1690,8 +1686,9 @@ proc x11WaitEvent(e: var input.Event; timeoutMs: int;
   drainWakePipe()
   drainXEvents()
   if eventQueue.len > 0:
-    e = eventQueue[0]
+    let first = eventQueue[0]
     eventQueue.delete(0)
+    e = first
     return true  # a pending interrupt stays set for the next call
   discard takeInterrupt()
   return false
